@@ -1,0 +1,23 @@
+﻿# olcrtc server for VK Teams (vkteams) — Windows deployment sample.
+# Fill in room.id (must be EXACTLY the same string the client has) and the key.
+mode: srv
+auth:
+  provider: vkteams
+room:
+  # vp8channel bindingToken = FNV-1a 32 of this string. The client's RoomID
+  # is the string from the subscription URI. For the "vkteams?..." olcbox
+  # subscription entry that is the bare join-link hash, so the server must
+  # use the bare hash too (not the full https URL).
+  id: "REPLACE_WITH_JOIN_LINK_HASH_AS_IN_SUBSCRIPTION"
+crypto:
+  key_file: "key.hex"          # 64 hex chars, same key as in the subscription
+net:
+  transport: vp8channel          # what the Rust myteam client uses
+  dns: "8.8.8.8:53"
+liveness:
+  interval: 10s
+  timeout: 15s
+  failures: 4
+debug: false                     # never true in production: debug kills throughput
+stats:
+  listen: "127.0.0.1:9464"       # GET /stats -> {"link":"up|connecting|down",...}

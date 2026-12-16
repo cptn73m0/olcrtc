@@ -1,0 +1,69 @@
+﻿# VK Teams (vkteams / myteam) сервер на Windows — деплой и сторож
+
+Проверено 16.12.2026: Ghostlane 1.0.521 (форк `cptn73m0/ghostlane`, ветка
+`vkteams-rust`, Rust-ядро xray-rust PR #1, `olc-myteam`) ↔ этот сервер
+(`vkteams`, `vp8channel`) — работает на Wi-Fi и мобильной сети.
+
+## Что важно знать
+
+- **Транспорт: `vp8channel`.** Rust-клиент `myteam` умеет только его.
+  `videochannel` у Go-движка с профилем `VK_TEAMS` тоже работает (Go↔Go),
+  но даёт ~2.8 КБ/с против ~100 КБ/с у `vp8channel`.
+- **`room.id` должен посимвольно совпадать со строкой комнаты у клиента.**
+  `vp8channel` считает binding token как FNV-1a 32 от `room.channel`, а при
+  пустом `room.channel` — от строки `room URL`. Русский клиент берёт RoomID
+  прямо из подписки (`olcrtc://vkteams?videochannel@<ROOMID>#…`), у нас это
+  голый hash. Поэтому и сервер должен получить голый hash: с полным
+  `https://…/join/<hash>` сервер отбрасывает кадры Rust-клиента с
+  `vp8channel: incoming frame token mismatch got=… want=…`.
+  (см. также `docs/providers.ru.md`, контракт room id для binding token)
+- **`debug: true` убивает скорость** (десятки МБ лога и ~2 КБ/с) — только `false`.
+- `stats.listen` отдаёт `GET /stats`: `{"link":"up","keys":{…},"total":{…}}`;
+  `link` = `connecting` / `up` / `down`. На этом строится сторож.
+
+## Конфиг
+
+Смотри `docs/vkteams-windows/server.example.yaml`. `key.hex` — тот же ключ,
+что в URI подписки (64 hex). Проверить, что линк поднялся:
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:9464/stats
+```
+
+## Сборка (Windows exe)
+
+```powershell
+$env:GOOS='windows'; $env:GOARCH='amd64'; $env:CGO_ENABLED='0'
+go build -trimpath -ldflags "-s -w" -o olcrtc-vkteams.exe ./cmd/olcrtc
+```
+
+## Автозапуск и сторож
+
+`contrib/vkteams-windows/vkteams-watchdog.ps1` кладём рядом с exe и конфигом
+(`server-vp8-bare.yaml` — имя можно поменять в скрипте). Скрипт:
+
+- если процесса `olcrtc-vkteams.exe` с этим конфигом нет — запускает;
+- если `GET http://127.0.0.1:9464/stats` отвечает `link != up`
+  (и процесс живёт уже больше 120 с), либо stats не отвечает — убивает и
+  запускает заново;
+- пишет журнал в `watchdog.log`.
+
+Задача Планировщика (при входе в систему + каждые 2 минуты), без прав админа:
+
+```powershell
+$action = New-ScheduledTaskAction -Execute 'powershell.exe' `
+  -Argument '-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "D:\Development\_vkteams-test\vkteams-watchdog.ps1"'
+$logon = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
+$rep   = New-ScheduledTaskTrigger -Once -At (Get-Date).AddSeconds(90) -RepetitionInterval (New-TimeSpan -Minutes 2)
+$s     = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 5) -MultipleInstances IgnoreNew
+Register-ScheduledTask -TaskName 'VKTeamsServerWatchdog' -Action $action -Trigger @($logon,$rep) -Settings $s -User "$env:USERDOMAIN\$env:USERNAME" -Force
+```
+
+Проверка: `Get-ScheduledTaskInfo VKTeamsServerWatchdog` (`LastTaskResult = 0`),
+`Get-Content watchdog.log -Tail 5`.
+
+## Ссылки
+
+- Приложение (форк Ghostlane): `cptn73m0/ghostlane`, ветка `vkteams-rust`, релиз `vkteams-1.0.521-r2`.
+- Rust-ядро: `ghostlane-project/xray-rust` PR #1 (`olc-myteam`), коммит `0f8f0270`.
+- Этот сервер: ветка `vkteams` (PR #90 `ghostlane-project/olcrtc`, head `7b70498`).
